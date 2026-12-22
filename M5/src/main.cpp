@@ -75,6 +75,7 @@ void requestStreamStart() {
     g_state.jump_detected    = false;
     g_state.jump_ch          = -1;
     g_state.jump_diff        = 0.0f;
+    g_state.jump_after_error = false;
     g_state.mode             = AppMode::STREAM;
 }
 
@@ -132,7 +133,9 @@ void sensorTask(void* pvParameters) {
 void acquisitionTask(void* pvParameters) {
     rs485nexus.begin(RS485_BAUD, RS485_RX, RS485_TX);
 
-    SensorSnapshot snapshot;
+    // Zero-initialized because an errored joint keeps the angle of the
+    // previous iteration, which must not be garbage before the first answer.
+    SensorSnapshot snapshot = {};
     uint32_t last_request_time = millis();
 
     for (;;) {
@@ -148,8 +151,10 @@ void acquisitionTask(void* pvParameters) {
 
         for (int i = 0; i < NUM_SENSORS; i++) {
             float   raw_deg = rs485nexus.getAngleDeg(i + 1);
-            bool    valid   = rs485nexus.isValid(i + 1);
-
+            // isValid() stays true once an encoder has answered, so an encoder
+            // that stops answering (e.g. a loose cable) is caught by its age.
+            bool    valid   = rs485nexus.isValid(i + 1) &&
+                              (now - rs485nexus.getLastSeen(i + 1)) <= ENCODER_TIMEOUT_MS;
 
             if (valid) {
                 snapshot.sensors[i].raw_deg = raw_deg;  // Store raw degree for debugging/GUI
@@ -171,7 +176,9 @@ void acquisitionTask(void* pvParameters) {
                 snapshot.sensors[i].error = false;
 
             } else {
-                snapshot.sensors[i].angle = angle_processors[i].getCumulative();
+                // Keep the last angle that was sent. getCumulative() lacks
+                // mech_joint_offset and the +/-360 correction, so using it
+                // here would make the joint jump by that offset.
                 snapshot.sensors[i].error = true;
             }
         }
@@ -186,10 +193,14 @@ void acquisitionTask(void* pvParameters) {
             static float   last_good_angle[NUM_SENSORS] = {};
             static bool    last_good_valid[NUM_SENSORS] = {};
             static uint8_t jump_count[NUM_SENSORS]      = {};
+            // True from an error until the next reading is accepted, so a
+            // trip can tell "moved while the encoder was out" from a bad zero.
+            static bool    after_error[NUM_SENSORS]     = {};
 
             if (g_state.reset_jump_state.exchange(false)) {
                 memset(last_good_valid, 0, sizeof(last_good_valid));
                 memset(jump_count,      0, sizeof(jump_count));
+                memset(after_error,     0, sizeof(after_error));
             }
 
             for (int i = 0; i < NUM_SENSORS; i++) {
@@ -201,28 +212,36 @@ void acquisitionTask(void* pvParameters) {
                         float diff = fabsf(snapshot.sensors[i].angle - last_good_angle[i]);
                         if (diff >= JUMP_THRESHOLD_DEG) {
                             if (++jump_count[i] >= JUMP_CONFIRM_FRAMES) {
-                                g_state.jump_detected = true;
-                                g_state.mode = AppMode::STANDBY;
                                 // Display only: keep the first channel to trip,
                                 // since that is the one worth investigating.
+                                // Set before the mode changes, because guiTask
+                                // reads these as soon as it sees STANDBY.
                                 if (g_state.jump_ch.load() < 0) {
+                                    g_state.jump_after_error = after_error[i];
                                     g_state.jump_ch   = (int8_t)i;
                                     g_state.jump_diff = diff;
                                 }
+                                g_state.jump_detected = true;
+                                g_state.mode = AppMode::STANDBY;
                             } else {
                                 snapshot.sensors[i].angle = last_good_angle[i];
                             }
                         } else {
                             last_good_angle[i] = snapshot.sensors[i].angle;
                             jump_count[i] = 0;
+                            after_error[i] = false;
                         }
                     } else {
                         last_good_angle[i] = snapshot.sensors[i].angle;
                         last_good_valid[i] = true;
                         jump_count[i] = 0;
+                        after_error[i] = false;
                     }
                 } else {
-                    last_good_valid[i] = false;
+                    // An error keeps last_good_angle, so the first reading
+                    // after the encoder comes back is checked against the
+                    // angle from before the outage.
+                    after_error[i] = true;
                 }
             }
         }
@@ -305,7 +324,16 @@ void guiTask(void* pvParameters) {
 
                     M5.Display.setFont(&fonts::Font2);
                     M5.Display.setTextColor(TFT_WHITE);
-                    M5.Display.drawCentreString("Recalibrate zero position", 160, 160);
+                    if (g_state.jump_after_error) {
+                        // The zero is not wrong here: the joint was moved
+                        // while its encoder was not answering. The encoders
+                        // answer in a chain, so the bad cable is at this
+                        // channel or at an earlier one.
+                        M5.Display.drawCentreString("Encoder reconnected after an outage", 160, 160);
+                        M5.Display.drawCentreString("Check cables up to this CH. Zero is valid.", 160, 180);
+                    } else {
+                        M5.Display.drawCentreString("Recalibrate zero position", 160, 160);
+                    }
                     vTaskDelay(pdMS_TO_TICKS(3000));
                 }
                 M5.Display.fillScreen(BLACK);
@@ -318,7 +346,7 @@ void guiTask(void* pvParameters) {
             xQueuePeek(guiQueue, &snapshot, 0);
             gui.setJumpStopped(g_state.jump_detected);
             gui.setJumpDetectEnabled(g_state.jump_detect_enabled);
-            gui.setJumpChannel(g_state.jump_ch, g_state.jump_diff);
+            gui.setJumpChannel(g_state.jump_ch, g_state.jump_diff, g_state.jump_after_error);
             GUICommand cmd = gui.tick(snapshot, AppMode::STANDBY);
 
             switch (cmd.type) {

@@ -46,6 +46,9 @@
 #define MARGIN_DEG          25.0f   // Margin for mechanical limit correction
 #define JUMP_THRESHOLD_DEG   30.0f  // Angle deviation to consider a jump
 #define JUMP_CONFIRM_FRAMES  20      // Consecutive frames before confirming as zero error
+// An encoder that has not answered for this long is reported as an error.
+// The chain is polled every 1 ms, so this is about 20 missed answers in a row.
+#define ENCODER_TIMEOUT_MS   20
 
 // =====================================================
 // Sensor data
@@ -170,6 +173,9 @@ struct SystemState {
     // displays them and requestStreamStart() clears them.
     std::atomic<int8_t>   jump_ch             { -1 };
     std::atomic<float>    jump_diff           { 0.0f };
+    // True when that channel tripped on its first readings after an encoder
+    // error, i.e. the joint was moved while the encoder was not answering.
+    std::atomic<bool>     jump_after_error    { false };
     std::atomic<bool>     jump_detect_enabled { true };
     std::atomic<bool>     reset_jump_state{false};
     // Only for Core0. We don't need "atomic" here.

@@ -74,7 +74,8 @@ The touchscreen GUI provides sensor monitoring and control.
 |---|---|
 | Normal standby | `STANDBY` (white) |
 | Streaming | `STREAMING` (white) |
-| Stopped by jump | `STREAMING STOPPED: Jump Detected` (red) — persists until START is pressed |
+| Stopped by jump | `JUMP STOP: CH3 (+42.0 deg)` (red) — persists until START is pressed |
+| Stopped by jump after an encoder outage | `RECONNECT STOP: CH3 (+42.0 deg)` (red) — persists until START is pressed |
 
 ### Jump Detection
 
@@ -85,6 +86,13 @@ During streaming, if any joint angle deviates more than `JUMP_THRESHOLD_DEG` (30
 3. Keeps the warning in the status bar until the user presses START again
 
 This typically indicates that a zero calibration was recorded at the wrong robot position.
+
+An encoder that has not answered for `ENCODER_TIMEOUT_MS` (20 ms) is reported in `error_mask` and its joint holds the last angle.
+The encoders answer in a chain, so one that drops out also silences the ones after it.
+When the encoder comes back, its reading is compared with the angle from before the outage.
+If the joint was moved by 30° or more in the meantime, streaming stops in the same way, but the overlay says **"Encoder reconnected after an outage / Check cables up to this CH. Zero is valid."** and the status bar shows `RECONNECT STOP`.
+Don't recalibrate the zero position in this case. The bad cable is at the displayed channel or at an earlier one in the chain. Fix it and press START.
+The grippers (ch8, ch16) are excluded from jump detection, so they never stop the stream this way.
 Use **JD: ON / OFF** in the top-right corner to disable detection temporarily if needed.
 
 ---
