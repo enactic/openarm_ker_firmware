@@ -132,7 +132,9 @@ void sensorTask(void* pvParameters) {
 void acquisitionTask(void* pvParameters) {
     rs485nexus.begin(RS485_BAUD, RS485_RX, RS485_TX);
 
-    SensorSnapshot snapshot;
+    // Zero-initialized because an errored joint keeps the angle of the
+    // previous iteration, which must not be garbage before the first answer.
+    SensorSnapshot snapshot = {};
     uint32_t last_request_time = millis();
 
     for (;;) {
@@ -148,8 +150,10 @@ void acquisitionTask(void* pvParameters) {
 
         for (int i = 0; i < NUM_SENSORS; i++) {
             float   raw_deg = rs485nexus.getAngleDeg(i + 1);
-            bool    valid   = rs485nexus.isValid(i + 1);
-
+            // isValid() stays true once an encoder has answered, so an encoder
+            // that stops answering (e.g. a loose cable) is caught by its age.
+            bool    valid   = rs485nexus.isValid(i + 1) &&
+                              (now - rs485nexus.getLastSeen(i + 1)) <= ENCODER_TIMEOUT_MS;
 
             if (valid) {
                 snapshot.sensors[i].raw_deg = raw_deg;  // Store raw degree for debugging/GUI
@@ -171,7 +175,9 @@ void acquisitionTask(void* pvParameters) {
                 snapshot.sensors[i].error = false;
 
             } else {
-                snapshot.sensors[i].angle = angle_processors[i].getCumulative();
+                // Keep the last angle that was sent. getCumulative() lacks
+                // mech_joint_offset and the +/-360 correction, so using it
+                // here would make the joint jump by that offset.
                 snapshot.sensors[i].error = true;
             }
         }
@@ -221,9 +227,10 @@ void acquisitionTask(void* pvParameters) {
                         last_good_valid[i] = true;
                         jump_count[i] = 0;
                     }
-                } else {
-                    last_good_valid[i] = false;
                 }
+                // An error keeps last_good_angle, so the first reading after
+                // the encoder comes back is checked against the angle from
+                // before the outage.
             }
         }
 
