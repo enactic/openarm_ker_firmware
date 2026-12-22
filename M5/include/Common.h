@@ -173,6 +173,9 @@ struct SystemState {
     // displays them and requestStreamStart() clears them.
     std::atomic<int8_t>   jump_ch             { -1 };
     std::atomic<float>    jump_diff           { 0.0f };
+    // True when that channel tripped on its first readings after an encoder
+    // error, i.e. the joint was moved while the encoder was not answering.
+    std::atomic<bool>     jump_after_error    { false };
     std::atomic<bool>     jump_detect_enabled { true };
     std::atomic<bool>     reset_jump_state{false};
     // Only for Core0. We don't need "atomic" here.

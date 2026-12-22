@@ -42,7 +42,9 @@ public:
 
     void setJumpStopped(bool val)       { _jump_stopped   = val; }
     void setJumpDetectEnabled(bool val) { _jump_detect_on = val; }
-    void setJumpChannel(int8_t ch, float diff) { _jump_ch = ch; _jump_diff = diff; }
+    void setJumpChannel(int8_t ch, float diff, bool after_error) {
+        _jump_ch = ch; _jump_diff = diff; _jump_after_error = after_error;
+    }
 
     // Returns command from user interaction
     GUICommand tick(const SensorSnapshot& snapshot, AppMode current_mode);
@@ -56,6 +58,7 @@ private:
     bool     _jump_detect_on = true;
     int8_t   _jump_ch        = -1;
     float    _jump_diff      = 0.0f;
+    bool     _jump_after_error = false;
 
     void       drawBars(const SensorSnapshot& snapshot);
     void       drawButtons(bool any_selected, AppMode current_mode);

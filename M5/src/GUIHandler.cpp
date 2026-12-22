@@ -123,7 +123,8 @@ void GUIHandler::drawButtons(bool any_selected, AppMode current_mode) {
         // looks after the overlay has gone; name the axis here too.
         char msg[64];
         if (_jump_ch >= 0) {
-            snprintf(msg, sizeof(msg), "JUMP STOP: CH%d (%+.1f deg)",
+            snprintf(msg, sizeof(msg), "%s: CH%d (%+.1f deg)",
+                     _jump_after_error ? "RECONNECT STOP" : "JUMP STOP",
                      _jump_ch + 1, _jump_diff);
         } else {
             snprintf(msg, sizeof(msg), "STREAMING STOPPED: Jump Detected");
